@@ -506,6 +506,31 @@ body {
   font-size: 13px;
   color: #d1d5db;
 }
+.profile-assign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 12px 16px;
+  border-top: 1px solid #f3f4f6;
+  gap: 12px;
+}
+.profile-assign-row:first-child { border-top: none; }
+.profile-assign-row .profile-session-info { margin-bottom: 0; }
+
+/* ── Status Chip ── */
+.status-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.status-chip.green { background: #d1fae5; color: #065f46; }
+.status-chip.orange { background: #fef3c7; color: #92400e; }
+.status-chip.red { background: #fee2e2; color: #991b1b; }
 
 /* ── Clickable Employee Info ── */
 .emp-clickable {

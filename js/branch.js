@@ -129,6 +129,10 @@ const Branch = {
     const branch = DB.getBranches().find(b => b.id === branchId);
     if (!branch) return '';
     const employees = DB.getEmployees().filter(e => e.branchId === branchId);
+    const sessions = DB.getSessions();
+    const allEvals = DB.getEvaluations();
+    const assignments = DB.getAssignments();
+    const submissions = DB.getSubmissions();
 
     return `
       <div class="detail-header">
@@ -140,21 +144,34 @@ const Branch = {
         </div>
       </div>
       <div class="employee-list">
-        ${employees.length ? employees.map(e => `
-          <div class="emp-row">
+        ${employees.length ? employees.map(e => {
+          const empSessions = sessions.filter(s => DB.getAssignmentEmployees(s).some(t => t.id === e.id));
+          const evalDone = empSessions.filter(s => allEvals.some(ev => ev.sessionId === s.id && ev.employeeId === e.id)).length;
+          const empAssignments = assignments.filter(a => DB.getAssignmentEmployees(a).some(t => t.id === e.id));
+          const subDone = empAssignments.filter(a => {
+            const sub = submissions[`${a.id}_${e.id}`];
+            return sub && (sub.status === 'submitted' || sub.status === 'late');
+          }).length;
+          return `<div class="emp-row">
             <div class="emp-info emp-clickable" onclick="Branch.openProfileModal('${e.id}')">
               <span class="emp-name">${e.name}</span>
               <span class="emp-role">${e.role}</span>
               ${e.belt ? `<span class="belt-badge">${e.belt}</span>` : ''}
             </div>
-            <div class="emp-status">
+            <div class="emp-status" style="gap:6px;flex-wrap:wrap">
+              ${empSessions.length ? `<span class="status-chip ${evalDone === empSessions.length ? 'green' : evalDone > 0 ? 'orange' : 'red'}">평가 ${evalDone}/${empSessions.length}</span>` : ''}
+              ${empAssignments.length ? `<span class="status-chip ${subDone === empAssignments.length ? 'green' : subDone > 0 ? 'orange' : 'red'}">과제 ${subDone}/${empAssignments.length}</span>` : ''}
               ${e.phone ? `<span class="emp-phone">${e.phone}</span>` : ''}
               <button class="btn-secondary btn-sm" onclick="event.stopPropagation();Branch.openEmpModal('${e.id}', '${branchId}')">수정</button>
             </div>
-          </div>
-        `).join('') : `<div class="empty-state-sm">등록된 직원이 없습니다</div>`}
+          </div>`;
+        }).join('') : `<div class="empty-state-sm">등록된 직원이 없습니다</div>`}
       </div>
     `;
+  },
+
+  _getSessionTypes(s) {
+    return s.types || (s.type ? [s.type] : ['academy']);
   },
 
   openProfileModal(empId) {
@@ -163,12 +180,82 @@ const Branch = {
     const branch = DB.getBranches().find(b => b.id === emp.branchId);
     const sessions = DB.getSessions();
     const allEvals = DB.getEvaluations();
+    const assignments = DB.getAssignments();
+    const submissions = DB.getSubmissions();
 
-    // 이 직원이 포함된 세션 필터
-    const empSessions = sessions.filter(s => {
-      const targets = DB.getAssignmentEmployees(s);
-      return targets.some(t => t.id === empId);
-    });
+    const TYPE_COLORS = {
+      academy: '#7c3aed', field: '#0891b2', belt: '#c9549a',
+      whiteBelt: '#6b7280', yellowBelt: '#d97706', purpleBelt: '#7c3aed',
+      blueBelt: '#2563eb', redBelt: '#dc2626', blackBelt: '#1f2937'
+    };
+    const TYPE_LABELS = {
+      academy: '끌리메캠퍼스오프라인', field: '현장교육', belt: '벨트교육',
+      whiteBelt: '화이트벨트', yellowBelt: '옐로우벨트', purpleBelt: '퍼플벨트',
+      blueBelt: '블루벨트', redBelt: '레드벨트', blackBelt: '블랙벨트'
+    };
+
+    const empSessions = sessions
+      .filter(s => DB.getAssignmentEmployees(s).some(t => t.id === empId))
+      .sort((a, b) => b.startDate.localeCompare(a.startDate));
+
+    const empAssignments = assignments
+      .filter(a => DB.getAssignmentEmployees(a).some(t => t.id === empId))
+      .sort((a, b) => (b.eduDate || b.dueDate).localeCompare(a.eduDate || a.dueDate));
+
+    const scoreClass = (score, max) => {
+      if (!max) return 'green';
+      const pct = score / max * 100;
+      return pct >= 80 ? 'green' : pct >= 60 ? 'orange' : 'red';
+    };
+
+    // 교육 평가 이력
+    const evalDone = empSessions.filter(s => allEvals.some(ev => ev.sessionId === s.id && ev.employeeId === empId)).length;
+    const evalHtml = empSessions.length ? empSessions.map(s => {
+      const ev = allEvals.find(ev => ev.sessionId === s.id && ev.employeeId === empId);
+      const criteria = s.criteria || [...(s.theoryCriteria||[]), ...(s.practicalCriteria||[])];
+      const totalMax = criteria.reduce((sum, c) => sum + c.maxScore, 0);
+      const types = this._getSessionTypes(s);
+      const firstColor = TYPE_COLORS[types[0]] || '#6b7280';
+      return `<div class="profile-session-row">
+        <div class="profile-session-info">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:2px">
+            ${types.map(t => `<span class="type-badge" style="background:${(TYPE_COLORS[t]||'#6b7280')}18;color:${(TYPE_COLORS[t]||'#6b7280')};font-size:10px;padding:1px 6px">${TYPE_LABELS[t]||t}</span>`).join('')}
+          </div>
+          <span class="profile-session-name">${s.name}</span>
+          <span class="profile-session-date">${s.startDate}${s.endDate !== s.startDate ? ` ~ ${s.endDate}` : ''} · 강사 ${s.instructor}</span>
+        </div>
+        ${ev ? `
+          <div class="profile-score-row">
+            <span class="profile-score-chip total ${scoreClass(ev.totalScore, totalMax)}">
+              <strong>${ev.totalScore}</strong>${totalMax ? `/${totalMax}점` : '점'}
+            </span>
+          </div>
+          ${ev.feedback ? `<div class="profile-feedback">"${ev.feedback}"</div>` : ''}
+        ` : `<div class="profile-no-eval">평가 미입력</div>`}
+      </div>`;
+    }).join('') : `<div class="profile-no-history">교육 이력 없음</div>`;
+
+    // 과제 현황
+    const subDone = empAssignments.filter(a => {
+      const sub = submissions[`${a.id}_${empId}`];
+      return sub && (sub.status === 'submitted' || sub.status === 'late');
+    }).length;
+    const assignHtml = empAssignments.length ? empAssignments.map(a => {
+      const sub = submissions[`${a.id}_${empId}`];
+      const done = sub && (sub.status === 'submitted' || sub.status === 'late');
+      const late = sub && sub.status === 'late';
+      const today = new Date().toISOString().split('T')[0];
+      const overdue = a.dueDate < today && !done;
+      return `<div class="profile-assign-row">
+        <div class="profile-session-info">
+          <span class="profile-session-name">${a.title}</span>
+          <span class="profile-session-date">${a.eduName ? `교육: ${a.eduName} · ` : ''}마감 ${a.dueDate}${overdue ? ' (기한초과)' : ''}</span>
+        </div>
+        <span class="status-chip ${done ? (late ? 'orange' : 'green') : (overdue ? 'red' : '')}">
+          ${done ? (late ? '지각제출' : '제출완료') : (overdue ? '미제출' : '대기중')}
+        </span>
+      </div>`;
+    }).join('') : `<div class="profile-no-history">과제 없음</div>`;
 
     document.getElementById('profile-name').textContent = emp.name;
     document.getElementById('profile-meta').innerHTML = `
@@ -182,52 +269,22 @@ const Branch = {
       setTimeout(() => Branch.openEmpModal(empId, emp.branchId), 50);
     };
 
-    const scoreClass = (score, max) => {
-      if (!max) return 'green';
-      const pct = score / max * 100;
-      return pct >= 80 ? 'green' : pct >= 60 ? 'orange' : 'red';
-    };
-
-    const typeSections = Object.entries(this.TYPE_META).map(([typeKey, meta]) => {
-      const typeSessions = empSessions.filter(s => s.type === typeKey)
-        .sort((a, b) => b.startDate.localeCompare(a.startDate));
-
-      const sessionsHtml = typeSessions.length
-        ? typeSessions.map(s => {
-            const ev = allEvals.find(ev => ev.sessionId === s.id && ev.employeeId === empId);
-            const theoryMax = (s.theoryCriteria || []).reduce((sum, c) => sum + c.maxScore, 0);
-            const pracMax   = (s.practicalCriteria || []).reduce((sum, c) => sum + c.maxScore, 0);
-            const totalMax  = theoryMax + pracMax;
-
-            return `<div class="profile-session-row">
-              <div class="profile-session-info">
-                <span class="profile-session-name">${s.name}</span>
-                <span class="profile-session-date">${s.startDate}${s.endDate !== s.startDate ? ` ~ ${s.endDate}` : ''} · 강사 ${s.instructor}</span>
-              </div>
-              ${ev ? `
-                <div class="profile-score-row">
-                  ${theoryMax ? `<span class="profile-score-chip">이론 <strong>${ev.theoryTotal}</strong>/${theoryMax}</span>` : ''}
-                  ${pracMax   ? `<span class="profile-score-chip">실기 <strong>${ev.practicalTotal}</strong>/${pracMax}</span>` : ''}
-                  <span class="profile-score-chip total ${scoreClass(ev.totalScore, totalMax)}">
-                    합계 <strong>${ev.totalScore}</strong>${totalMax ? `/${totalMax}점` : '점'}
-                  </span>
-                </div>
-                ${ev.feedback ? `<div class="profile-feedback">"${ev.feedback}"</div>` : ''}
-              ` : `<div class="profile-no-eval">평가 미입력</div>`}
-            </div>`;
-          }).join('')
-        : `<div class="profile-no-history">교육 이력 없음</div>`;
-
-      return `<div class="profile-type-section">
-        <div class="profile-type-header" style="background:${meta.color}12;border-left:4px solid ${meta.color}">
-          <span style="color:${meta.color};font-weight:700">${meta.label}</span>
-          <span class="profile-type-count" style="background:${meta.color}20;color:${meta.color}">${typeSessions.length}회</span>
+    document.getElementById('profile-body').innerHTML = `
+      <div class="profile-type-section">
+        <div class="profile-type-header" style="background:#7c3aed12;border-left:4px solid #7c3aed">
+          <span style="color:#7c3aed;font-weight:700">교육 평가 이력</span>
+          <span class="profile-type-count" style="background:#7c3aed20;color:#7c3aed">${evalDone}/${empSessions.length}회 완료</span>
         </div>
-        <div class="profile-type-body">${sessionsHtml}</div>
-      </div>`;
-    }).join('');
-
-    document.getElementById('profile-body').innerHTML = typeSections;
+        <div class="profile-type-body">${evalHtml}</div>
+      </div>
+      <div class="profile-type-section">
+        <div class="profile-type-header" style="background:#0891b212;border-left:4px solid #0891b2">
+          <span style="color:#0891b2;font-weight:700">과제 현황</span>
+          <span class="profile-type-count" style="background:#0891b220;color:#0891b2">${subDone}/${empAssignments.length}개 제출</span>
+        </div>
+        <div class="profile-type-body">${assignHtml}</div>
+      </div>
+    `;
     document.getElementById('profile-modal').classList.add('active');
   },
 
